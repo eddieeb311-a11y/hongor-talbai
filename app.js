@@ -186,6 +186,7 @@ function stateOf(p, drafts) {
   const vals = Object.values(checks);
   if (vals.includes('Х') && vals.every((v) => v === 'Х')) return ['bad', 'Байхгүй'];
   if (vals.some((v) => v === 'З' || v === 'Х')) return ['bad', 'Зөрүүтэй'];
+  if (vals.some((v) => v === 'Б')) return ['warn', 'Эргэлзээтэй'];
   return ['done', 'Зөв'];
 }
 
@@ -305,7 +306,7 @@ const TILES = {
   cad: ['cad/{z}/{x}/{y}.png', 'Ажлын зураг (DWG)'],
 };
 const TILE_NAMES = [['sat', 'Дагуул'], ['cad', 'CAD'], ['osm', 'Схем']];
-const DOT = { '': '#9ca3af', done: '#16a34a', bad: '#dc2626' };
+const DOT = { '': '#9ca3af', done: '#16a34a', warn: '#f59e0b', bad: '#dc2626' };
 let EXW = null, CABLE_TIPS = null, TRACE_LINES = null, MAP = null, ME = null, MEACC = null, TRACE = null, MARKS = null, LABELS = null, FOCUS = null, BASE = null;
 let STATES = {}, follow = true, lastNear = '', tileMode = 'sat';
 const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } return null; };
@@ -811,124 +812,86 @@ async function renderPoint(id) {
     more.append(thumb);
   }
 
-  // 2. Photos: a camera tile then the shots taken
-  const slots = DATA.slots[p.slots].map((s) => s[0]);
-  const serverShots = Object.keys(SERVER.photos[id] || {}).length;
-  const strip = el('div', { className: 'strip' });
-  const count = el('small');
-  const input = el('input', { type: 'file', accept: 'image/*', capture: 'environment', className: 'cam-in', ariaLabel: 'Зураг авах' });
-  const cam = el('label', { className: 'camtile' }, el('span', { className: 'ico', textContent: '📷' }), count, input);
-  // tell the Android app which point this photo is for, so its gallery copy lands in DCIM/Talbai/<point>/
-  input.addEventListener('click', () => { try { if (window.TalbaiApp) window.TalbaiApp.setPoint(id); } catch (e) { /* plain browser */ } });
-  const paintPhotos = () => {
-    const n = Math.max(draft.photos.length, serverShots);
-    count.textContent = n ? `${n} зураг` : 'Зураг авах';
-    strip.replaceChildren(cam, ...draft.photos.filter((x) => x.thumb).map((x) => el('img', { src: x.thumb, alt: '' })));
+  // 2. Зөвхөн координатын шалгалт: GPS-ийг хэсэг хугацаанд дундажлаж, зургийн цэгээс хэр зөрснийг хэмжинэ.
+  const GOOD_M = 3, WARN_M = 6, SECS = 15;
+  const prevM = (sv && sv.inputs && sv.inputs.off_m != null) ? sv.inputs : (draft.meas || null);
+  const big = el('div', { className: 'gbig' });
+  const sub = el('div', { className: 'gsub' });
+  const live = el('div', { className: 'glive' });
+  const meas = el('button', { type: 'button', className: 'save' });
+  const gbox = el('div', { className: 'gbox' }, big, sub, live);
+  const dirName = (deg) => ['хойд', 'зүүн хойд', 'зүүн', 'зүүн урд', 'урд', 'баруун урд', 'баруун', 'баруун хойд'][Math.round(deg / 45) % 8];
+  const verdict = (m) => (m <= GOOD_M ? ['Т', 'Таарч байна', 'ok'] : m <= WARN_M ? ['Б', 'Эргэлзээтэй', 'warn'] : ['З', 'Зөрсөн', 'bad']);
+  const paintResult = (r) => {
+    if (!r) { big.textContent = 'Хэмжээгүй'; big.className = 'gbig'; sub.textContent = `Цэг дээр зогсоод «Хэмжих» дарна. ${SECS} секунд хөдөлгөөнгүй барина.`; return; }
+    const [, name, cls] = verdict(r.off_m);
+    big.textContent = `${r.off_m.toFixed(1)} м · ${name}`;
+    big.className = `gbig ${cls}`;
+    sub.textContent = `Зураг дээрх цэгээс ${dirName(r.brg)} зүгт · зүүн/баруун ${r.dE >= 0 ? '+' : ''}${r.dE.toFixed(1)} м, хойд/урд ${r.dN >= 0 ? '+' : ''}${r.dN.toFixed(1)} м · GPS ±${r.acc} м (${r.n} хэмжилт)`;
   };
-  input.addEventListener('change', async () => {
-    const file = input.files[0];
-    if (!file) return;
-    const used = new Set([...draft.photos.map((x) => x.slot), ...Object.keys(SERVER.photos[id] || {})]);
-    const slot = slots.find((s) => !used.has(s)) || slots[0];
-    const pid = uid();
-    await queuePut({ id: pid, kind: 'photo', t: Date.now(), point: id, slot, blob: file });
-    draft.photos.push({ id: pid, slot, thumb: await thumbnail(file) });
+  const paintLive = () => {
+    if (!GPS) { live.textContent = 'GPS хүлээж байна…'; return; }
+    const d = distanceM(GPS.lat, GPS.lon, p.lat, p.lon);
+    live.textContent = `Одоо: цэгээс ${d < 100 ? d.toFixed(1) + ' м' : fmtDist(Math.round(d))} · GPS ±${GPS.acc} м`;
+  };
+  paintResult(prevM);
+  paintLive();
+  const liveT = setInterval(() => { if (!document.body.contains(live)) clearInterval(liveT); else paintLive(); }, 1000);
+  meas.textContent = prevM ? 'Дахин хэмжих' : 'Энд байна — хэмжих';
+
+  const measure = () => new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('GPS алга'));
+    const fixes = [];
+    const t0 = Date.now();
+    const wid = navigator.geolocation.watchPosition((q) => {
+      fixes.push({ lat: q.coords.latitude, lon: q.coords.longitude, acc: q.coords.accuracy });
+      const left = Math.max(0, SECS - Math.round((Date.now() - t0) / 1000));
+      meas.textContent = `Хэмжиж байна… ${left} с · ${fixes.length} хэмжилт · ±${Math.round(q.coords.accuracy)} м`;
+    }, (e) => { navigator.geolocation.clearWatch(wid); rej(e); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+    setTimeout(() => {
+      navigator.geolocation.clearWatch(wid);
+      if (!fixes.length) return rej(new Error('GPS хэмжилт ирсэнгүй'));
+      // хамгийн сайн нарийвчлалтай хэмжилтүүдийг л авч, 1/σ² жингээр дундажлана
+      const best = Math.min(...fixes.map((f) => f.acc));
+      const use = fixes.filter((f) => f.acc <= Math.max(best * 1.5, best + 2));
+      let w = 0, la = 0, lo = 0;
+      for (const f of use) { const k = 1 / (f.acc * f.acc); w += k; la += f.lat * k; lo += f.lon * k; }
+      // GPS-ийн алдаа хэмжилт хооронд хамааралтай тул дундажлалт нарийвчлалыг √n дахин сайжруулдаггүй: хамгийн сайн нэг хэмжилтийн ±-ийг үнэнээр харуулна
+      res({ lat: la / w, lon: lo / w, acc: Math.round(best * 10) / 10, n: use.length, all: fixes.length });
+    }, SECS * 1000);
+  });
+
+  meas.addEventListener('click', async () => {
+    meas.disabled = true;
+    let m;
+    try { m = await measure(); }
+    catch (e) { toast(`GPS: ${e.message || 'зөвшөөрөл өгөөгүй'}`); meas.disabled = false; meas.textContent = 'Энд байна — хэмжих'; return; }
+    const k = 111320 * Math.cos(p.lat * Math.PI / 180);
+    const dE = (m.lon - p.lon) * k, dN = (m.lat - p.lat) * 110574;
+    const r = { lat: +m.lat.toFixed(8), lon: +m.lon.toFixed(8), acc: m.acc, n: m.n, off_m: Math.round(Math.hypot(dE, dN) * 100) / 100,
+      dE: Math.round(dE * 100) / 100, dN: Math.round(dN * 100) / 100, brg: Math.round(bearing(p.lat, p.lon, m.lat, m.lon)) };
+    const [v] = verdict(r.off_m);
+    const rec = { id: uid(), point: id, checks: { gps: v }, inputs: r, note: draft.note || '',
+      gps: { lat: r.lat, lon: r.lon, acc: r.acc }, dist_m: r.off_m, client_time: new Date().toISOString() };
+    await queuePut({ id: rec.id, kind: 'record', t: Date.now(), point: id, body: rec });
+    draft.saved = true; draft.checks = { gps: v }; draft.meas = r;
     await persist();
-    input.value = '';
-    paintPhotos();
-    toast('Зураг хадгалагдлаа');
+    paintResult(r);
+    meas.disabled = false; meas.textContent = 'Дахин хэмжих';
+    toast(`${p.title}: ${r.off_m.toFixed(1)} м · хадгаллаа`);
     syncNow();
+    drawMarkers();
   });
-  paintPhotos();
-  body.append(strip);
 
-  // 3. Note (the keyboard 🎤 dictates)
-  const note = el('textarea', { id: 'note', value: draft.note || '', maxLength: 2000, rows: 2, placeholder: 'Тэмдэглэл · 🎤 гараас хэлж бичүүлж болно' });
+  const note = el('textarea', { id: 'note', value: draft.note || '', maxLength: 2000, rows: 2, placeholder: 'Тэмдэглэл (заавал биш)' });
   note.addEventListener('input', () => { draft.note = note.value; persist(); });
-  body.append(note);
-
-  // 4. All items at once, each with ✓ / ✗ / ? — no "all OK" shortcut; save waits until every row has an answer.
-  const items = checksOf(p);
-  const prev = (sv && sv.checks) || {};
-  draft.answers = draft.answers || Object.fromEntries(items.filter(([k]) => prev[k]).map(([k]) => [k, prev[k]]));
-  const ANS = [['Т', '✓', 'Тохирсон'], ['З', '✗', 'Зөрсөн'], ['Б', '?', 'Харж болохгүй']];
-  const title = el('h4');
-  const list = el('div', { className: 'clist' }, title);
-  const rows = {};
-  const save = el('button', { type: 'button', className: 'save' });
-  const paint = () => {
-    const done = items.filter(([k]) => draft.answers[k]).length;
-    title.textContent = `Шалгах зүйл · ${done}/${items.length}`;
-    for (const [k] of items) {
-      rows[k].querySelectorAll('button').forEach((b) => b.classList.toggle('on', draft.answers[k] === b.dataset.v));
-      rows[k].dataset.v = draft.answers[k] || '';
-    }
-    const bad = items.filter(([k]) => draft.answers[k] === 'З' || draft.answers[k] === 'Х').length;
-    save.disabled = done < items.length;
-    save.textContent = done < items.length ? `Хадгалах · ${items.length - done} үлдсэн` : bad ? `Хадгалах · ${bad} зөрүүтэй` : 'Хадгалах · бүгд тохирсон';
-    save.classList.toggle('warnbtn', !!bad && done === items.length);
-  };
-  for (const [k, label] of items) {
-    // the mark row says which mark the drawing asks for, so it can be checked on the spot
-    const row = el('div', { className: 'crow2' }, el('span', {}, label, k === 'mark' && p.mark ? el('small', { className: 'want', textContent: `Зураг: ${p.mark}` }) : null));
-    for (const [v, sym, name] of ANS) {
-      const b = el('button', { type: 'button', className: `a a${v}`, textContent: sym, ariaLabel: name, title: name });
-      b.dataset.v = v;
-      b.addEventListener('click', () => {
-        draft.answers[k] = draft.answers[k] === v ? '' : v;   // tap again to clear
-        if (!draft.answers[k]) delete draft.answers[k];
-        paint();
-        persist();
-      });
-      row.append(b);
-    }
-    rows[k] = row;
-    list.append(row);
-  }
-  const absent = el('button', { type: 'button', className: 'qlink none', textContent: isPole(p) ? 'Шон огт байхгүй' : p.kind === 'leg' ? 'Ажил хийгдээгүй' : 'Худаг огт байхгүй' });
-  absent.addEventListener('click', () => {
-    if (!confirm(`${p.title}: бүх зүйлийг «Хийгдээгүй» гэж тэмдэглэх үү?`)) return;
-    items.forEach(([k]) => { draft.answers[k] = 'Х'; });
-    paint();
-    persist();
-    toast('Байхгүйг нотлох зураг аваад «Хадгалах» дарна уу.');
-  });
-  list.append(el('div', { className: 'qfoot' }, el('small', { className: 'imeta', textContent: '✓ тохирсон · ✗ зөрсөн · ? харж болохгүй' }), absent));
-  body.insertBefore(list, body.querySelector('.strip'));
-  body.append(more);
-
-  // 5. Save: enabled once every row has an answer
-  sheet.append(el('div', { className: 'acts' }, save));
+  body.append(gbox, note, more);
+  sheet.append(el('div', { className: 'acts' }, meas));
   $('main').replaceChildren(sheet);
   $('dist').dataset.id = id;
   showDist();
-  paint();
-
   sheet.querySelector('.grab').addEventListener('click', () => sheet.classList.toggle('tall'));
   enableSwipe(sheet, () => { location.hash = '#/'; });
-  save.addEventListener('click', async () => {
-    const checks = Object.fromEntries(items.map(([k]) => [k, draft.answers[k]]));
-    const vals = Object.values(checks);
-    const anyBad = vals.some((v) => v === 'З');
-    const allAbsent = vals.every((v) => v === 'Х');
-    if (anyBad && !draft.note && !confirm('Зөрүүтэй зүйл байна. Юу зөрснийг тэмдэглэлд бичээгүй байна. Тэгсээр хадгалах уу?')) return;
-    if (!draft.photos.length && !serverShots && !confirm(allAbsent ? 'Байхгүйг нотлох зураг аваагүй байна. Тэгсээр хадгалах уу?' : 'Зураг аваагүй байна. Тэгсээр хадгалах уу?')) return;
-    save.disabled = true;
-    const rec = {
-      id: uid(), point: id, checks, inputs: {}, note: draft.note || '',
-      gps: GPS, dist_m: distTo(p), client_time: new Date().toISOString(),
-    };
-    await queuePut({ id: rec.id, kind: 'record', t: Date.now(), point: id, body: rec });
-    draft.saved = true;
-    draft.checks = checks;
-    await persist();
-    toast(`${p.title}: ${allAbsent ? 'байхгүй' : anyBad ? 'зөрүүтэй' : 'тохирсон'} гэж хадгаллаа`);
-    syncNow();
-    // A pole's own well is right there, so open it; otherwise back to the map, which suggests what is near.
-    const w = p.well && byId(p.well);
-    const after = await refreshStates();
-    location.hash = w && !stateOf(w, after)[0] ? `#/p/${encodeURIComponent(w.id)}` : '#/';
-  });
 
   if (p.lat) {
     await ensureMap();
