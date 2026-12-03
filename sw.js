@@ -1,5 +1,5 @@
 'use strict';
-const CACHE = 'hongor-v2';
+const CACHE = 'hongor-v3';
 const TILES = 'hongor-tiles-v1';
 const TILE_HOSTS = ['server.arcgisonline.com', 'tile.openstreetmap.org'];
 const SHELL = ['./', 'app.js', 'style.css', 'leaflet.js', 'leaflet.css', 'trace.geojson', 'local.js', 'points.json', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];

@@ -305,7 +305,7 @@ const TILES = {
   osm: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png', '© OpenStreetMap'],
   cad: ['cad/{z}/{x}/{y}.png', 'Ажлын зураг (DWG)'],
 };
-const TILE_NAMES = [['sat', 'Дагуул'], ['cad', 'CAD'], ['osm', 'Схем']];
+const TILE_NAMES = [['cad', 'CAD'], ['sat', 'Дагуул']];   // хоёрын хооронд сэлгэнэ
 const DOT = { '': '#9ca3af', done: '#16a34a', warn: '#f59e0b', bad: '#dc2626' };
 let EXW = null, CABLE_TIPS = null, TRACE_LINES = null, MAP = null, ME = null, MEACC = null, TRACE = null, MARKS = null, LABELS = null, FOCUS = null, BASE = null;
 let STATES = {}, follow = true, lastNear = '', tileMode = 'sat';
@@ -370,7 +370,7 @@ async function ensureMap() {
   if (GPS) MAP.setView([GPS.lat, GPS.lon], 17);
   else if (view.length === 3 && view.every(Number.isFinite)) MAP.setView([view[0], view[1]], view[2]);
   else MAP.fitBounds(all, { padding: [30, 30] });
-  tileMode = store('tiles') || 'cad';
+  tileMode = ['cad', 'sat'].includes(store('tiles')) ? store('tiles') : 'cad';
   setBase();
   const trace = await loadTrace();
   if (trace) {
@@ -887,7 +887,7 @@ async function renderPoint(id) {
   note.addEventListener('input', () => { draft.note = note.value; persist(); });
   body.append(gbox, note, more);
   sheet.append(el('div', { className: 'acts' }, meas));
-  $('main').replaceChildren(sheet);
+  $('main').replaceChildren(mapTools(), sheet);   // CAD ⇄ Дагуул товч цэгийн дэлгэц дээр ч харагдана
   $('dist').dataset.id = id;
   showDist();
   sheet.querySelector('.grab').addEventListener('click', () => sheet.classList.toggle('tall'));
