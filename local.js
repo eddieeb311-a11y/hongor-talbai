@@ -40,7 +40,7 @@
 
   async function loadPoints() {
     if (points) return;
-    const r = await fetch('/points.json');
+    const r = await fetch('points.json');
     pointsText = await r.text();
     points = {};
     for (const p of JSON.parse(pointsText).points) points[p.id] = p;

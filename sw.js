@@ -2,7 +2,8 @@
 const CACHE = 'hongor-v1';
 const TILES = 'hongor-tiles-v1';
 const TILE_HOSTS = ['server.arcgisonline.com', 'tile.openstreetmap.org'];
-const SHELL = ['/', '/app.js', '/style.css', '/leaflet.js', '/leaflet.css', '/trace.geojson', '/local.js', '/points.json', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
+const SHELL = ['./', 'app.js', 'style.css', 'leaflet.js', 'leaflet.css', 'trace.geojson', 'local.js', 'points.json', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const ROOT = new URL('./', self.location).pathname;   // GitHub Pages: /<repo>/
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -38,7 +39,7 @@ self.addEventListener('fetch', (e) => {
   }
   if (url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
   // CAD tiles and DWG crops never change within a version: cache first
-  if (url.pathname.startsWith('/cad/') || url.pathname.startsWith('/crops/')) {
+  if (url.pathname.startsWith(ROOT + 'cad/') || url.pathname.startsWith(ROOT + 'crops/')) {
     const key = url.pathname + url.search;
     e.respondWith((async () => {
       const hit = (await anyCacheMatch(key)) || (await anyCacheMatch(url.pathname));
@@ -52,7 +53,7 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   // App shell: network first so a fixed app reaches the phone at once, but give up after 3 s and use the copy
-  const key = e.request.mode === 'navigate' ? '/' : url.pathname;
+  const key = e.request.mode === 'navigate' ? ROOT : url.pathname;
   e.respondWith((async () => {
     const cached = await anyCacheMatch(key);
     try {

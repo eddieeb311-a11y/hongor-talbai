@@ -275,7 +275,7 @@ function openCrop(p, url) {
 
 /* ---------- Scanned drawing page (secondary, full screen) ---------- */
 function openZoom(p) {
-  const img = el('img', { src: `/plans/p${p.plan.p}.jpg`, alt: p.drawing, draggable: false });
+  const img = el('img', { src: `plans/p${p.plan.p}.jpg`, alt: p.drawing, draggable: false });
   const wrap = el('div', { className: 'zwrap' }, img);
   const close = el('button', { className: 'zclose', type: 'button', textContent: '✕', ariaLabel: 'Хаах' });
   const z = el('div', { id: 'zoom' }, wrap, close);
@@ -302,7 +302,7 @@ const LABEL_ZOOM = 18;
 const TILES = {
   sat: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', 'Esri'],
   osm: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png', '© OpenStreetMap'],
-  cad: ['/cad/{z}/{x}/{y}.png', 'Ажлын зураг (DWG)'],
+  cad: ['cad/{z}/{x}/{y}.png', 'Ажлын зураг (DWG)'],
 };
 const TILE_NAMES = [['sat', 'Дагуул'], ['cad', 'CAD'], ['osm', 'Схем']];
 const DOT = { '': '#9ca3af', done: '#16a34a', bad: '#dc2626' };
@@ -311,7 +311,7 @@ let STATES = {}, follow = true, lastNear = '', tileMode = 'sat';
 const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } return null; };
 
 async function loadTrace() {
-  if (!TRACE) { try { const r = await fetch('/trace.geojson'); if (r.ok) TRACE = await r.json(); } catch (e) { /* offline, not cached yet */ } }
+  if (!TRACE) { try { const r = await fetch('trace.geojson'); if (r.ok) TRACE = await r.json(); } catch (e) { /* offline, not cached yet */ } }
   return TRACE;
 }
 function bearing(a, b, c, d) {
@@ -804,7 +804,7 @@ async function renderPoint(id) {
   }
   if (p.kind !== 'leg' && !isEx(p)) {
     // the plan around this point, drawn straight from the DWG (crisp, north up)
-    const cropUrl = `/crops/${encodeURIComponent(p.id)}.jpg?v=${CROP_VER}`;
+    const cropUrl = `crops/${encodeURIComponent(p.id)}.jpg?v=${CROP_VER}`;
     const thumb = el('button', { type: 'button', className: 'cropthumb', ariaLabel: 'Ажлын зураг' },
       el('img', { src: cropUrl, alt: '', loading: 'lazy' }), el('span', { textContent: `📐 Ажлын зураг · ${p.drawing}` }));
     thumb.addEventListener('click', () => openCrop(p, cropUrl));
@@ -981,18 +981,18 @@ async function prefetchPlans() {
   if (navigator.connection && navigator.connection.type === 'cellular') return;
   if (store('cropsFetched') !== CROP_VER) {
     try {
-      for (const p of DATA.points.filter((q) => q.kind !== 'leg' && !isEx(q))) await fetch(`/crops/${encodeURIComponent(p.id)}.jpg?v=${CROP_VER}`);
+      for (const p of DATA.points.filter((q) => q.kind !== 'leg' && !isEx(q))) await fetch(`crops/${encodeURIComponent(p.id)}.jpg?v=${CROP_VER}`);
       store('cropsFetched', CROP_VER);
     } catch (e) { return; /* offline: try again next start */ }
   }
   // CAD tiles (~22 MB) too, once per version, so the drawing shows with no signal
   if (store('cadFetched') === CROP_VER) return;
   try {
-    const r = await fetch('/cadtiles.json');
+    const r = await fetch('cadtiles.json');
     if (!r.ok) return;
     const list = await r.json();
     let i = 0;
-    const worker = async () => { while (i < list.length) { const t = list[i++]; await fetch(`/cad/${t}.png`); } };
+    const worker = async () => { while (i < list.length) { const t = list[i++]; await fetch(`cad/${t}.png`); } };
     await Promise.all([worker(), worker(), worker(), worker()]);   // 4 at a time
     store('cadFetched', CROP_VER);
     toast('Ажлын зураг (CAD) бүхэлдээ утсанд хадгалагдлаа');
@@ -1050,6 +1050,6 @@ setInterval(showDist, 5000);
 if (LOCAL && !PWA) {
   // the app serves its own files; an old service worker would only get in the way
   if (navigator.serviceWorker) navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
-} else if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js');
+} else if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js');
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 boot();
