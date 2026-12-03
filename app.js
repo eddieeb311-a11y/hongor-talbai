@@ -369,7 +369,7 @@ async function ensureMap() {
   if (GPS) MAP.setView([GPS.lat, GPS.lon], 17);
   else if (view.length === 3 && view.every(Number.isFinite)) MAP.setView([view[0], view[1]], view[2]);
   else MAP.fitBounds(all, { padding: [30, 30] });
-  tileMode = store('tiles') || 'sat';
+  tileMode = store('tiles') || 'cad';
   setBase();
   const trace = await loadTrace();
   if (trace) {
